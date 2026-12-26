@@ -1,0 +1,207 @@
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Delivery {
+    Bundled,
+    User,
+    ResourcePack,
+    ExternalProvider,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Capability {
+    Resource,
+    Measurement,
+    ImageFilter,
+    ImageReader,
+    ImageWriter,
+    Exporter,
+    ImageTransform,
+    RuntimeProvider,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PixelFormat {
+    Gray8,
+    Gray16,
+    GrayAlpha8,
+    GrayAlpha16,
+    Rgba8,
+    Rgba16,
+}
+
+impl PixelFormat {
+    pub fn channels(self) -> usize {
+        match self {
+            Self::Gray8 | Self::Gray16 => 1,
+            Self::GrayAlpha8 | Self::GrayAlpha16 => 2,
+            Self::Rgba8 | Self::Rgba16 => 4,
+        }
+    }
+
+    pub fn bytes_per_channel(self) -> usize {
+        match self {
+            Self::Gray8 | Self::GrayAlpha8 | Self::Rgba8 => 1,
+            Self::Gray16 | Self::GrayAlpha16 | Self::Rgba16 => 2,
+        }
+    }
+
+    pub fn depth_bits(self) -> u8 {
+        (self.bytes_per_channel() * 8) as u8
+    }
+
+    pub fn expected_byte_len(self, width: u32, height: u32) -> Option<u64> {
+        let pixels = u64::from(width).checked_mul(u64::from(height))?;
+        pixels
+            .checked_mul(self.channels() as u64)?
+            .checked_mul(self.bytes_per_channel() as u64)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OutputKind {
+    Table,
+    Frame,
+    Artifact,
+    Resource,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum ParamKind {
+    Number {
+        min: f64,
+        max: f64,
+        default: f64,
+        #[serde(default)]
+        step: Option<f64>,
+        #[serde(default)]
+        unit: String,
+    },
+    Bool {
+        default: bool,
+    },
+    Enum {
+        options: Vec<String>,
+        default: usize,
+    },
+    String {
+        #[serde(default)]
+        default: String,
+        #[serde(default)]
+        max_len: Option<usize>,
+    },
+}
+
+impl ParamKind {
+    pub fn is_valid(&self) -> bool {
+        match self {
+            Self::Number {
+                min,
+                max,
+                default,
+                step,
+                ..
+            } => {
+                min.is_finite()
+                    && max.is_finite()
+                    && default.is_finite()
+                    && min <= max
+                    && (*min..=*max).contains(default)
+                    && step.is_none_or(|s| s.is_finite() && s > 0.0)
+            }
+            Self::Bool { .. } => true,
+            Self::Enum { options, default } => !options.is_empty() && *default < options.len(),
+            Self::String { default, max_len } => {
+                max_len.is_none_or(|limit| default.chars().count() <= limit)
+            }
+        }
+    }
+
+    pub fn default_value(&self) -> Value {
+        match self {
+            Self::Number { default, .. } => Value::from(*default),
+            Self::Bool { default } => Value::from(*default),
+            Self::Enum { options, default } => options
+                .get(*default)
+                .cloned()
+                .map(Value::String)
+                .unwrap_or(Value::Null),
+            Self::String { default, .. } => Value::String(default.clone()),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ParamSpec {
+    pub key: String,
+    pub label: String,
+    pub kind: ParamKind,
+    #[serde(default)]
+    pub description: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct CommandSpec {
+    pub id: String,
+    pub title: String,
+    pub group: String,
+    #[serde(default)]
+    pub description: String,
+    pub capability: Capability,
+    #[serde(default)]
+    pub input_formats: Vec<PixelFormat>,
+    pub output_kind: OutputKind,
+    #[serde(default)]
+    pub supports_roi: bool,
+    #[serde(default)]
+    pub supports_preview: bool,
+    #[serde(default)]
+    pub params: Vec<ParamSpec>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ResourceEntry {
+    pub id: String,
+    pub name: String,
+    pub path: String,
+    #[serde(default)]
+    pub kind: String,
+    #[serde(default)]
+    pub license: String,
+    #[serde(default)]
+    pub source: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct PackageManifest {
+    pub schema_version: u32,
+    pub id: String,
+    pub name: String,
+    pub version: String,
+    pub protocol_major: u16,
+    pub delivery: Delivery,
+    #[serde(default)]
+    pub source: String,
+    #[serde(default)]
+    pub license: String,
+    #[serde(default)]
+    pub capabilities: Vec<Capability>,
+    #[serde(default)]
+    pub permissions: String,
+    #[serde(default)]
+    pub limitations: String,
+    #[serde(default)]
+    pub entrypoint: Option<String>,
+    #[serde(default)]
+    pub supported_extensions: Vec<String>,
+    #[serde(default)]
+    pub resources: Vec<ResourceEntry>,
+    #[serde(default)]
+    pub commands: Vec<CommandSpec>,
+}

@@ -1,0 +1,10 @@
+[package]
+name = "leeuwen-plugin-sdk"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Standalone protocol v1, validation, framing, server, and client helpers for Leeuwen Images plugins."
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true

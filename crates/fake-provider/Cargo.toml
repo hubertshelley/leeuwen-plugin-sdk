@@ -1,0 +1,14 @@
+[package]
+name = "leeuwen-plugin-fake-provider"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Reference fake provider speaking leeuwen-plugin-sdk v1 for integration and security testing."
+
+[dependencies]
+anyhow.workspace = true
+leeuwen-plugin-sdk.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

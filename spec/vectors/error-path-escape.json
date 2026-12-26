@@ -1,0 +1,16 @@
+{
+  "artifact": {
+    "role": "output",
+    "path": "../secret.raw",
+    "kind": "raw_frame",
+    "byte_len": 16,
+    "frame": {
+      "width": 4,
+      "height": 4,
+      "format": "gray8",
+      "color": false,
+      "has_alpha": false
+    }
+  },
+  "expected_error_code": "security_violation"
+}
