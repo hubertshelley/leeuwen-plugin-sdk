@@ -95,6 +95,7 @@ fn framing_sha256_manifest_and_symlink_guards() {
 
     // Manifest negative checks.
     let bad_major = PackageManifest {
+        contributes: vec![],
         schema_version: 1,
         id: "leeuwen.bad".into(),
         name: "Bad".into(),
@@ -364,4 +365,22 @@ fn stalled_handshake_releases_inherited_pipe_and_spares_other_group() {
     assert!(!alive());
     assert!(start.elapsed() < Duration::from_secs(4));
     assert!(!other.list().unwrap().is_empty());
+}
+
+#[test]
+fn optional_contributions_are_scoped_to_known_commands() {
+    let mut m: PackageManifest =
+        serde_json::from_str(include_str!("../../../spec/vectors/manifest.json")).unwrap();
+    assert!(m.contributes.is_empty());
+    let hint=serde_json::from_value(serde_json::json!({"command":"gaussian_blur","locations":["process.filters","future.slot"],"title":"高斯模糊"})).unwrap();
+    m.contributes.push(hint);
+    validate_manifest(&m).unwrap();
+    m.contributes.push(m.contributes[0].clone());
+    assert!(validate_manifest(&m).is_err());
+    m.contributes.pop();
+    m.contributes[0].command = "missing".into();
+    assert!(validate_manifest(&m).is_err());
+    m.contributes[0].command = "gaussian_blur".into();
+    m.contributes[0].locations.push("../bad".into());
+    assert!(validate_manifest(&m).is_err());
 }

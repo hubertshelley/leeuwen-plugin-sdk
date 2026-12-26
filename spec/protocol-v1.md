@@ -87,3 +87,13 @@
 3. `byte_len` 必须与文件真实字节数及 `frame` 尺寸/位深预期一致（溢出安全乘法）。
 4. 若提供 `sha256`，必须与文件内容真实 SHA-256 摘要（小写十六进制）完全一致。
 5. `roi`（若存在）必须满足 `x0 < x1 <= width` 且 `y0 < y1 <= height`。
+
+## 6. Optional command contributions
+
+`contributes` is an optional package-level array, not executable UI. Old v1 JSON manifests remain valid. Rust struct literals must supply `contributes: vec![]`. Each `command` references exactly one entry in the same package's `commands` array; at most one contribution per command. `title` is a localized label, `keywords` are search terms, and lower `order` values sort first. A host ignores unsupported locations. The host owns rendering, default locations, execution permissions, input checks and shortcuts. An extension cannot register code, arbitrary markup or a global accelerator via this field.
+
+```json
+{"contributes":[{"command":"gaussian_blur","title":"高斯模糊","order":100,"keywords":["Gaussian","平滑"],"locations":["process.filters","canvas.context","canvas.roi.context","toolbar.tools","inspector.analysis"]}]}
+```
+
+A v1 host can expose compatible measurement and filter commands in `process.filters`, `process.segmentation`, `process.enhance`, `analysis.measurement`, `analysis.statistics`, `toolbar.tools`, `inspector.analysis`, `canvas.context` or `canvas.roi.context`. The manifest cannot override the host's file dialogs, lifecycle controls or resource import logic. Search uses the package-qualified command ID. Missing hints fall back to the host's category defaults.

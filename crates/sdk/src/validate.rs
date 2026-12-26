@@ -219,6 +219,26 @@ pub fn validate_manifest(m: &PackageManifest) -> Result<(), ProtocolError> {
             }
         }
     }
+    let mut seen = HashSet::new();
+    for hint in &m.contributes {
+        let invalid = !cmd_ids.contains(hint.command.as_str())
+            || !seen.insert(&hint.command)
+            || hint.title.chars().count() > 64
+            || hint.title.chars().any(char::is_control)
+            || hint.locations.len() > 16
+            || hint.keywords.len() > 32
+            || hint.locations.iter().any(|s| s.len() > 64 || !valid_id(s))
+            || hint
+                .keywords
+                .iter()
+                .any(|s| s.len() > 128 || s.chars().any(char::is_control));
+        if invalid {
+            return Err(ProtocolError::new(
+                ErrorCode::InvalidInput,
+                "无效或重复的命令贡献",
+            ));
+        }
+    }
     Ok(())
 }
 

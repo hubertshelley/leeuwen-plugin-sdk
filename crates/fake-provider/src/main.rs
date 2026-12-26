@@ -18,6 +18,7 @@ struct FakeProvider {
 impl FakeProvider {
     fn new() -> Self {
         let manifest = PackageManifest {
+            contributes: vec![],
             schema_version: MANIFEST_SCHEMA_VERSION,
             id: "leeuwen.fake-provider".into(),
             name: "Fake Test Provider".into(),

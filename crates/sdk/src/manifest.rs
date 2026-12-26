@@ -204,4 +204,20 @@ pub struct PackageManifest {
     pub resources: Vec<ResourceEntry>,
     #[serde(default)]
     pub commands: Vec<CommandSpec>,
+    /// Optional presentation hints, never permission to execute a command.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub contributes: Vec<Contribution>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Contribution {
+    pub command: String,
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub locations: Vec<String>,
+    #[serde(default)]
+    pub order: i16,
+    #[serde(default)]
+    pub keywords: Vec<String>,
 }
