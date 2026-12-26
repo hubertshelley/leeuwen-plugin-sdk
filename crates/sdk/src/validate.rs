@@ -147,10 +147,10 @@ pub fn validate_manifest(m: &PackageManifest) -> Result<(), ProtocolError> {
             format!("无效的插件包 ID：{}", m.id),
         ));
     }
-    if m.name.trim().is_empty() || m.version.trim().is_empty() {
+    if m.name.trim().is_empty() || semver::Version::parse(&m.version).is_err() {
         return Err(ProtocolError::new(
             ErrorCode::InvalidInput,
-            "插件名称与版本号不能为空",
+            "插件名称不能为空，版本必须符合 SemVer",
         ));
     }
     if m.delivery == Delivery::ResourcePack {

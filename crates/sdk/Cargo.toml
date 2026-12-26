@@ -8,3 +8,10 @@ description = "Standalone protocol v1, validation, framing, server, and client h
 [dependencies]
 serde.workspace = true
 serde_json.workspace = true
+semver = "1"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_System_JobObjects", "Win32_Security"] }

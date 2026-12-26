@@ -4,16 +4,18 @@ use crate::protocol::{
     CancelPayload, DescribePayload, ErrorCode, HandshakeResponse, Operation, ProtocolError,
     Request, Response, RunRequest, RunResult, ServerFrame,
 };
+use crate::tree::Tree;
 use crate::validate::{protocol_major_of, validate_artifact};
 use crate::{MAX_FRAME_BYTES, PROTOCOL_MAJOR};
-use std::io::{BufRead, BufReader};
+use std::io::BufReader;
 use std::path::Path;
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
+use std::time::Duration;
 
-/// Result of a completed `run` call along with observed stderr log lines if needed.
+/// Result of a completed `run` call.
 #[derive(Clone, Debug)]
 pub struct RunOutcome {
     pub request_id: String,
@@ -49,19 +51,24 @@ impl CancelHandle {
 /// Managed subprocess speaking `leeuwen-plugin-sdk` v1 over stdio JSON-lines.
 pub struct PluginProcess {
     child: Child,
+    tree: Tree,
+    io: ProtocolIo,
+}
+struct ProtocolIo {
     stdin: Arc<Mutex<Option<ChildStdin>>>,
     stdout: BufReader<ChildStdout>,
     seq: Arc<AtomicU64>,
-    stderr_thread: Option<thread::JoinHandle<()>>,
 }
 
 impl PluginProcess {
     pub fn spawn(executable: &Path, args: &[&str]) -> Result<Self, ProtocolError> {
-        let mut child = Command::new(executable)
+        let mut cmd = Command::new(executable);
+        crate::tree::prepare(&mut cmd);
+        let mut child = cmd
             .args(args)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
+            .stderr(Stdio::null())
             .spawn()
             .map_err(|e| {
                 ProtocolError::new(
@@ -77,40 +84,156 @@ impl PluginProcess {
             .stdout
             .take()
             .ok_or_else(|| ProtocolError::new(ErrorCode::Failed, "无法接管插件 stdout"))?;
-        let stderr = child.stderr.take();
-        // Drain stderr continuously so verbose plugin logs can never deadlock the pipe.
-        let stderr_thread = stderr.map(|err| {
-            thread::spawn(move || {
-                let mut reader = BufReader::new(err);
-                let mut line = String::new();
-                while let Ok(n) = reader.read_line(&mut line) {
-                    if n == 0 {
-                        break;
-                    }
-                    line.clear();
-                }
-            })
-        });
+        let tree = Tree::attach(&child).map_err(|e| {
+            let _ = child.kill();
+            let _ = child.wait();
+            ProtocolError::new(ErrorCode::Failed, format!("无法隔离插件进程：{e}"))
+        })?;
         Ok(Self {
             child,
-            stdin: Arc::new(Mutex::new(Some(stdin))),
-            stdout: BufReader::new(stdout),
-            seq: Arc::new(AtomicU64::new(1)),
-            stderr_thread,
+            tree,
+            io: ProtocolIo {
+                stdin: Arc::new(Mutex::new(Some(stdin))),
+                stdout: BufReader::new(stdout),
+                seq: Arc::new(AtomicU64::new(1)),
+            },
         })
     }
 
     pub fn cancel_handle(&self) -> CancelHandle {
         CancelHandle {
-            stdin: Arc::clone(&self.stdin),
-            seq: Arc::clone(&self.seq),
+            stdin: Arc::clone(&self.io.stdin),
+            seq: Arc::clone(&self.io.seq),
         }
     }
 
     pub fn next_request_id(&self) -> String {
-        format!("req-{}", self.seq.fetch_add(1, Ordering::Relaxed))
+        format!("req-{}", self.io.seq.fetch_add(1, Ordering::Relaxed))
     }
 
+    // A separate watchdog can interrupt both a blocked pipe write and a
+    // blocked read. A scoped thread cannot outlive this child or race reaping.
+    fn timed<T>(
+        &mut self,
+        timeout: Duration,
+        op: impl FnOnce(&mut ProtocolIo) -> Result<T, ProtocolError>,
+    ) -> Result<T, ProtocolError> {
+        let (tx, rx) = std::sync::mpsc::channel::<()>();
+        let tree = &self.tree;
+        thread::scope(|scope| {
+            let watchdog = scope.spawn(move || {
+                if matches!(
+                    rx.recv_timeout(timeout),
+                    Err(std::sync::mpsc::RecvTimeoutError::Timeout)
+                ) {
+                    tree.terminate();
+                    true
+                } else {
+                    false
+                }
+            });
+            let result = op(&mut self.io);
+            drop(tx);
+            if watchdog.join().unwrap_or(true) {
+                Err(ProtocolError::new(
+                    ErrorCode::Failed,
+                    "插件请求超时，已终止进程组",
+                ))
+            } else {
+                result
+            }
+        })
+    }
+    pub fn handshake(&mut self) -> Result<HandshakeResponse, ProtocolError> {
+        self.handshake_with_timeout(Duration::from_secs(10))
+    }
+    pub fn handshake_with_timeout(
+        &mut self,
+        timeout: Duration,
+    ) -> Result<HandshakeResponse, ProtocolError> {
+        let id = self.next_request_id();
+        self.timed(timeout, |io| io.handshake_inner(id))
+    }
+    pub fn list(&mut self) -> Result<Vec<CommandSpec>, ProtocolError> {
+        let id = self.next_request_id();
+        let resp = self.timed(Duration::from_secs(10), |io| {
+            io.send(&Request::new(&id, Operation::List, serde_json::json!({})))?;
+            io.read_response(&id, |_, _| {})
+        })?;
+        if !resp.ok {
+            return Err(resp
+                .error
+                .unwrap_or_else(|| ProtocolError::new(ErrorCode::Failed, "获取命令列表失败")));
+        }
+        serde_json::from_value(resp.payload.unwrap_or_default())
+            .map_err(|e| ProtocolError::new(ErrorCode::InvalidInput, e.to_string()))
+    }
+
+    pub fn describe(&mut self, command_id: &str) -> Result<CommandSpec, ProtocolError> {
+        let id = self.next_request_id();
+        let payload = serde_json::to_value(DescribePayload {
+            command_id: command_id.to_owned(),
+        })
+        .map_err(|e| ProtocolError::new(ErrorCode::Failed, e.to_string()))?;
+        let resp = self.timed(Duration::from_secs(10), |io| {
+            io.send(&Request::new(&id, Operation::Describe, payload))?;
+            io.read_response(&id, |_, _| {})
+        })?;
+        if !resp.ok {
+            return Err(resp
+                .error
+                .unwrap_or_else(|| ProtocolError::new(ErrorCode::Failed, "获取命令详情失败")));
+        }
+        serde_json::from_value(resp.payload.unwrap_or_default())
+            .map_err(|e| ProtocolError::new(ErrorCode::InvalidInput, e.to_string()))
+    }
+
+    /// Runs a command with a caller-supplied `request_id` (allowing external cancellation)
+    /// and validates all returned artifacts against `task_dir` and `budget_bytes`.
+    pub fn run_with_id(
+        &mut self,
+        request_id: &str,
+        run_req: &RunRequest,
+        on_progress: impl FnMut(f32, &str),
+    ) -> Result<RunOutcome, ProtocolError> {
+        let payload = serde_json::to_value(run_req)
+            .map_err(|e| ProtocolError::new(ErrorCode::Failed, e.to_string()))?;
+        let resp = self.timed(Duration::from_millis(run_req.timeout_ms.max(1)), |io| {
+            io.send(&Request::new(request_id, Operation::Run, payload))?;
+            io.read_response(request_id, on_progress)
+        })?;
+        if !resp.ok {
+            return Err(resp
+                .error
+                .unwrap_or_else(|| ProtocolError::new(ErrorCode::Failed, "命令执行失败")));
+        }
+        let result: RunResult = serde_json::from_value(resp.payload.unwrap_or_default())
+            .map_err(|e| ProtocolError::new(ErrorCode::InvalidInput, e.to_string()))?;
+        let task_dir = Path::new(&run_req.task_dir);
+        for art in &result.artifacts {
+            validate_artifact(task_dir, art, run_req.budget_bytes)?;
+        }
+        Ok(RunOutcome {
+            request_id: request_id.to_owned(),
+            result,
+        })
+    }
+
+    pub fn shutdown(self) {
+        drop(self);
+    }
+}
+impl Drop for PluginProcess {
+    fn drop(&mut self) {
+        self.tree.terminate();
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+        if let Ok(mut guard) = self.io.stdin.lock() {
+            guard.take();
+        }
+    }
+}
+impl ProtocolIo {
     fn send(&self, req: &Request) -> Result<(), ProtocolError> {
         let mut guard = self
             .stdin
@@ -163,8 +286,7 @@ impl PluginProcess {
         }
     }
 
-    pub fn handshake(&mut self) -> Result<HandshakeResponse, ProtocolError> {
-        let id = self.next_request_id();
+    fn handshake_inner(&mut self, id: String) -> Result<HandshakeResponse, ProtocolError> {
         self.send(&Request::new(
             &id,
             Operation::Handshake,
@@ -185,85 +307,5 @@ impl PluginProcess {
             ));
         }
         Ok(hs)
-    }
-
-    pub fn list(&mut self) -> Result<Vec<CommandSpec>, ProtocolError> {
-        let id = self.next_request_id();
-        self.send(&Request::new(&id, Operation::List, serde_json::json!({})))?;
-        let resp = self.read_response(&id, |_, _| {})?;
-        if !resp.ok {
-            return Err(resp
-                .error
-                .unwrap_or_else(|| ProtocolError::new(ErrorCode::Failed, "获取命令列表失败")));
-        }
-        serde_json::from_value(resp.payload.unwrap_or_default())
-            .map_err(|e| ProtocolError::new(ErrorCode::InvalidInput, e.to_string()))
-    }
-
-    pub fn describe(&mut self, command_id: &str) -> Result<CommandSpec, ProtocolError> {
-        let id = self.next_request_id();
-        let payload = serde_json::to_value(DescribePayload {
-            command_id: command_id.to_owned(),
-        })
-        .map_err(|e| ProtocolError::new(ErrorCode::Failed, e.to_string()))?;
-        self.send(&Request::new(&id, Operation::Describe, payload))?;
-        let resp = self.read_response(&id, |_, _| {})?;
-        if !resp.ok {
-            return Err(resp
-                .error
-                .unwrap_or_else(|| ProtocolError::new(ErrorCode::Failed, "获取命令详情失败")));
-        }
-        serde_json::from_value(resp.payload.unwrap_or_default())
-            .map_err(|e| ProtocolError::new(ErrorCode::InvalidInput, e.to_string()))
-    }
-
-    /// Runs a command with a caller-supplied `request_id` (allowing external cancellation)
-    /// and validates all returned artifacts against `task_dir` and `budget_bytes`.
-    pub fn run_with_id(
-        &mut self,
-        request_id: &str,
-        run_req: &RunRequest,
-        on_progress: impl FnMut(f32, &str),
-    ) -> Result<RunOutcome, ProtocolError> {
-        let payload = serde_json::to_value(run_req)
-            .map_err(|e| ProtocolError::new(ErrorCode::Failed, e.to_string()))?;
-        self.send(&Request::new(request_id, Operation::Run, payload))?;
-        let resp = self.read_response(request_id, on_progress)?;
-        if !resp.ok {
-            return Err(resp
-                .error
-                .unwrap_or_else(|| ProtocolError::new(ErrorCode::Failed, "命令执行失败")));
-        }
-        let result: RunResult = serde_json::from_value(resp.payload.unwrap_or_default())
-            .map_err(|e| ProtocolError::new(ErrorCode::InvalidInput, e.to_string()))?;
-        let task_dir = Path::new(&run_req.task_dir);
-        for art in &result.artifacts {
-            validate_artifact(task_dir, art, run_req.budget_bytes)?;
-        }
-        Ok(RunOutcome {
-            request_id: request_id.to_owned(),
-            result,
-        })
-    }
-
-    pub fn shutdown(mut self) {
-        self.stop_inner();
-    }
-
-    fn stop_inner(&mut self) {
-        if let Ok(mut guard) = self.stdin.lock() {
-            let _ = guard.take();
-        }
-        let _ = self.child.kill();
-        let _ = self.child.wait();
-        if let Some(t) = self.stderr_thread.take() {
-            let _ = t.join();
-        }
-    }
-}
-
-impl Drop for PluginProcess {
-    fn drop(&mut self) {
-        self.stop_inner();
     }
 }

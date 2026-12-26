@@ -8,6 +8,7 @@ pub mod framing;
 pub mod manifest;
 pub mod protocol;
 pub mod server;
+mod tree;
 pub mod validate;
 
 /// Major protocol version negotiated during `handshake`.

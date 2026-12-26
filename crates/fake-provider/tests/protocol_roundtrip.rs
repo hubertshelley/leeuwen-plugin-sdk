@@ -298,3 +298,70 @@ fn subprocess_roundtrip_progress_cancel_and_escape_block() {
 
     proc.shutdown();
 }
+
+#[test]
+fn deadline_stops_slow_provider() {
+    let mut p = PluginProcess::spawn(&fake_provider_bin(), &[]).unwrap();
+    p.handshake().unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let req = RunRequest {
+        task_id: "timeout".into(),
+        command_id: "slow_job".into(),
+        task_dir: dir.path().to_string_lossy().into_owned(),
+        params: BTreeMap::from([("steps".into(), json!(200))]),
+        roi: None,
+        preview: false,
+        artifacts: vec![],
+        budget_bytes: 1024,
+        timeout_ms: 80,
+    };
+    let start = std::time::Instant::now();
+    let err = p.run_with_id("slow", &req, |_, _| {}).unwrap_err();
+    assert!(err.message.contains("超时"), "{err}");
+    p.shutdown();
+    assert!(start.elapsed() < Duration::from_secs(3));
+}
+
+#[cfg(unix)]
+#[test]
+fn stalled_handshake_releases_inherited_pipe_and_spares_other_group() {
+    use std::process::Command;
+    let mut other = PluginProcess::spawn(&fake_provider_bin(), &[]).unwrap();
+    other.handshake().unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("descendant");
+    let mut p = PluginProcess::spawn(
+        "/bin/sh".as_ref(),
+        &[
+            "-c",
+            "(sleep 8 & echo $! > \"$1\"; wait) & wait",
+            "test",
+            path.to_str().unwrap(),
+        ],
+    )
+    .unwrap();
+    let start = std::time::Instant::now();
+    let err = p
+        .handshake_with_timeout(Duration::from_millis(500))
+        .unwrap_err();
+    assert!(err.message.contains("超时"), "{err}");
+    p.shutdown();
+    let pid = std::fs::read_to_string(path).unwrap();
+    let alive = || {
+        Command::new("kill")
+            .args(["-0", pid.trim()])
+            .output()
+            .unwrap()
+            .status
+            .success()
+    };
+    for _ in 0..50 {
+        if !alive() {
+            break;
+        }
+        thread::sleep(Duration::from_millis(20));
+    }
+    assert!(!alive());
+    assert!(start.elapsed() < Duration::from_secs(4));
+    assert!(!other.list().unwrap().is_empty());
+}
