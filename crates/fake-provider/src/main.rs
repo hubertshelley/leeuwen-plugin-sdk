@@ -31,6 +31,7 @@ impl FakeProvider {
             permissions: "仅读写宿主指定的任务临时目录".into(),
             limitations: "仅用于协议、取消与安全边界验证".into(),
             entrypoint: Some("leeuwen-plugin-fake-provider".into()),
+            has_manager: false,
             supported_extensions: vec![],
             resources: vec![],
             commands: vec![

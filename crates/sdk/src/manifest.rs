@@ -198,6 +198,9 @@ pub struct PackageManifest {
     pub limitations: String,
     #[serde(default)]
     pub entrypoint: Option<String>,
+    /// The provider entrypoint accepts --manage to show its own independent UI.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub has_manager: bool,
     #[serde(default)]
     pub supported_extensions: Vec<String>,
     #[serde(default)]

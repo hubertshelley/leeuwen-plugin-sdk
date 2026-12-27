@@ -108,6 +108,7 @@ fn framing_sha256_manifest_and_symlink_guards() {
         permissions: String::new(),
         limitations: String::new(),
         entrypoint: Some("bin/bad".into()),
+        has_manager: false,
         supported_extensions: vec![],
         resources: vec![],
         commands: vec![],
@@ -117,6 +118,23 @@ fn framing_sha256_manifest_and_symlink_guards() {
         ErrorCode::Unsupported
     );
 
+    let mut managed = PackageManifest {
+        protocol_major: 1,
+        has_manager: true,
+        ..bad_major.clone()
+    };
+    assert!(validate_manifest(&managed).is_err());
+    managed.delivery = Delivery::ExternalProvider;
+    assert!(validate_manifest(&managed).is_err());
+    managed.capabilities.push(Capability::RuntimeProvider);
+    validate_manifest(&managed).unwrap();
+    let mut legacy = serde_json::to_value(&managed).unwrap();
+    legacy.as_object_mut().unwrap().remove("has_manager");
+    assert!(
+        !serde_json::from_value::<PackageManifest>(legacy)
+            .unwrap()
+            .has_manager
+    );
     let bad_entry = PackageManifest {
         protocol_major: 1,
         entrypoint: Some("../bin/bad".into()),

@@ -20,6 +20,7 @@
 - `source`、`license`、`permissions`、`limitations`。
 - `capabilities`：`resource`、`measurement`、`image_filter`、`image_reader`、`image_writer`、`exporter`、`image_transform`、`runtime_provider`。
 - `entrypoint`：非资源包必填，相对于包根目录的可执行文件路径（禁止绝对路径与 `..`）。
+- `has_manager`：可选布尔值，默认 `false`，仅 `external_provider` 且含 `runtime_provider` 可设为 `true`。表示已启用提供者的同一入口支持固定参数 `--manage`。仅响应用户点击，独立进程显示自己的管理窗口，不接收任务或文档，不使用 SDK 标准流；禁止从清单传入命令行。管理器正常退出后，宿主重新验证清单，仅接收 `commands`、`contributes` 的变化。Rust 结构体字面量需要补 `has_manager: false`。
 - `supported_extensions`：可选，用于 `image_reader` / `image_writer` 匹配扩展名（小写无点，如 `["png", "jpg", "jpeg", "tif", "tiff"]`）。
 - `commands`：`CommandSpec` 数组，包含 `id`、`title`、`group`、`description`、`capability`、`input_formats`、`output_kind`（`table` | `frame` | `artifact` | `resource`）、`supports_roi`、`supports_preview` 与 `params`。
 
