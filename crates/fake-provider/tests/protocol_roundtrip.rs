@@ -413,3 +413,29 @@ fn optional_contributions_are_scoped_to_known_commands() {
     m.contributes[0].locations.push("../bad".into());
     assert!(validate_manifest(&m).is_err());
 }
+
+#[test]
+fn localized_options_are_display_only() {
+    let mut m: PackageManifest =
+        serde_json::from_str(include_str!("../../../spec/vectors/manifest.json")).unwrap();
+    m.commands[0].params[0].kind = ParamKind::Enum {
+        options: vec!["a".into(), "b".into()],
+        default: 0,
+    };
+    m.contributes.push(
+        serde_json::from_value(
+            json!({"command":"gaussian_blur","option_labels":{"sigma_px":{"a":"自动"}}}),
+        )
+        .unwrap(),
+    );
+    validate_manifest(&m).unwrap();
+    assert_eq!(m.commands[0].params[0].kind.default_value(), json!("a"));
+    for bad in [
+        json!({"other":{"a":"自动"}}),
+        json!({"sigma_px":{"c":"自动"}}),
+        json!({"sigma_px":{"b":"\n"}}),
+    ] {
+        m.contributes[0].option_labels = serde_json::from_value(bad).unwrap();
+        assert!(validate_manifest(&m).is_err());
+    }
+}

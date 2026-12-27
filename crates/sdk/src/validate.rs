@@ -233,6 +233,25 @@ pub fn validate_manifest(m: &PackageManifest) -> Result<(), ProtocolError> {
             || hint.title.chars().any(char::is_control)
             || hint.locations.len() > 16
             || hint.keywords.len() > 32
+            || hint.option_labels.len() > 32
+            || hint.option_labels.iter().any(|(key, labels)| {
+                let Some(ParamKind::Enum { options, .. }) = m
+                    .commands
+                    .iter()
+                    .find(|cmd| cmd.id == hint.command)
+                    .and_then(|cmd| cmd.params.iter().find(|p| p.key == *key))
+                    .map(|p| &p.kind)
+                else {
+                    return true;
+                };
+                labels.len() > 128
+                    || labels.iter().any(|(value, label)| {
+                        !options.contains(value)
+                            || label.trim().is_empty()
+                            || label.chars().count() > 32
+                            || label.chars().any(char::is_control)
+                    })
+            })
             || hint.locations.iter().any(|s| s.len() > 64 || !valid_id(s))
             || hint
                 .keywords

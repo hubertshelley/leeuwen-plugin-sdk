@@ -92,10 +92,12 @@
 
 ## 6. Optional command contributions
 
+`contributes[].option_labels` is an optional map from enum parameter key to a map of wire values and display labels, e.g. `{"mode":{"auto":"自动","manual":"手动"}}`. Only declared enum options may be labeled. Unlabeled values render verbatim. Labels are for display and discovery only: requests, history and recipes still use the exact wire value. Rust literals for `Contribution` should set `option_labels: Default::default()` if unused.
+
 `contributes` is an optional package-level array, not executable UI. Old v1 JSON manifests remain valid. Rust struct literals must supply `contributes: vec![]`. Each `command` references exactly one entry in the same package's `commands` array; at most one contribution per command. `title` is a localized label, `keywords` are search terms, and lower `order` values sort first. A host ignores unsupported locations. The host owns rendering, default locations, execution permissions, input checks and shortcuts. An extension cannot register code, arbitrary markup or a global accelerator via this field.
 
 ```json
 {"contributes":[{"command":"gaussian_blur","title":"高斯模糊","order":100,"keywords":["Gaussian","平滑"],"locations":["process.filters","canvas.context","canvas.roi.context","toolbar.tools","inspector.analysis"]}]}
 ```
 
-A v1 host can expose compatible measurement and filter commands in `process.filters`, `process.segmentation`, `process.enhance`, `analysis.measurement`, `analysis.statistics`, `toolbar.tools`, `inspector.analysis`, `canvas.context` or `canvas.roi.context`. The manifest cannot override the host's file dialogs, lifecycle controls or resource import logic. Search uses the package-qualified command ID. Missing hints fall back to the host's category defaults.
+A v1 host can expose compatible measurement and filter commands in `process.filters`, `process.segmentation`, `process.transform`, `process.enhance`, `analysis.measurement`, `analysis.statistics`, `toolbar.tools`, `inspector.analysis`, `canvas.context` or `canvas.roi.context`. The manifest cannot override the host's file dialogs, lifecycle controls or resource import logic. Search uses the package-qualified command ID. Missing hints fall back to the host's category defaults.

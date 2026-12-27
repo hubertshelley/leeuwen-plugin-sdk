@@ -222,6 +222,15 @@ pub struct PackageManifest {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub contributes: Vec<Contribution>,
 }
+impl PackageManifest {
+    /// Visible command name. Stable identifiers are kept for execution and provenance.
+    pub fn command_label<'a>(&'a self, cmd: &'a CommandSpec) -> &'a str {
+        self.contributes
+            .iter()
+            .find(|h| h.command == cmd.id && !h.title.trim().is_empty())
+            .map_or(&cmd.title, |h| &h.title)
+    }
+}
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Contribution {
@@ -234,4 +243,8 @@ pub struct Contribution {
     pub order: i16,
     #[serde(default)]
     pub keywords: Vec<String>,
+    /// Parameter key -> wire value -> localized display text. Never used as a wire value.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub option_labels:
+        std::collections::BTreeMap<String, std::collections::BTreeMap<String, String>>,
 }
