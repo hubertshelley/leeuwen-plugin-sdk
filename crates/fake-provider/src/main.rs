@@ -24,7 +24,7 @@ impl FakeProvider {
             name: "Fake Test Provider".into(),
             version: "0.1.0".into(),
             protocol_major: PROTOCOL_MAJOR,
-            delivery: Delivery::ExternalProvider,
+            delivery: Delivery::User,
             source: "leeuwen-plugin-sdk test harness".into(),
             license: "Apache-2.0".into(),
             capabilities: vec![Capability::Measurement, Capability::ImageFilter],

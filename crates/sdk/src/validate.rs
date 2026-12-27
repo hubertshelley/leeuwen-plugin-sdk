@@ -153,15 +153,10 @@ pub fn validate_manifest(m: &PackageManifest) -> Result<(), ProtocolError> {
             "插件名称不能为空，版本必须符合 SemVer",
         ));
     }
-    if m.has_manager
-        && (m.delivery != Delivery::ExternalProvider
-            || !m
-                .capabilities
-                .contains(&crate::manifest::Capability::RuntimeProvider))
-    {
+    if m.has_manager && m.delivery == Delivery::ResourcePack {
         return Err(ProtocolError::new(
             ErrorCode::InvalidInput,
-            "只有外部运行时提供者可声明管理器",
+            "资源包不能声明管理器",
         ));
     }
     if m.delivery == Delivery::ResourcePack {

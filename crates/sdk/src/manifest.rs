@@ -5,9 +5,9 @@ use serde_json::Value;
 #[serde(rename_all = "snake_case")]
 pub enum Delivery {
     Bundled,
+    #[serde(alias = "external_provider")]
     User,
     ResourcePack,
-    ExternalProvider,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -20,7 +20,18 @@ pub enum Capability {
     ImageWriter,
     Exporter,
     ImageTransform,
-    RuntimeProvider,
+}
+
+// Ignore only the retired v1 marker, including in handshakes with older binaries.
+// Keep rejecting unknown capabilities and never emit the marker in new packages.
+pub(crate) fn read_capabilities<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Vec<Capability>, D::Error> {
+    Vec::<String>::deserialize(deserializer)?
+        .into_iter()
+        .filter(|name| name != "runtime_provider")
+        .map(|name| Capability::deserialize(serde::de::value::StringDeserializer::new(name)))
+        .collect()
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -190,7 +201,7 @@ pub struct PackageManifest {
     pub source: String,
     #[serde(default)]
     pub license: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "crate::manifest::read_capabilities")]
     pub capabilities: Vec<Capability>,
     #[serde(default)]
     pub permissions: String,
@@ -198,7 +209,7 @@ pub struct PackageManifest {
     pub limitations: String,
     #[serde(default)]
     pub entrypoint: Option<String>,
-    /// The provider entrypoint accepts --manage to show its own independent UI.
+    /// The plugin entrypoint accepts --manage to show its own independent UI.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub has_manager: bool,
     #[serde(default)]

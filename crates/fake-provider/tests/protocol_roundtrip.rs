@@ -123,11 +123,22 @@ fn framing_sha256_manifest_and_symlink_guards() {
         has_manager: true,
         ..bad_major.clone()
     };
-    assert!(validate_manifest(&managed).is_err());
-    managed.delivery = Delivery::ExternalProvider;
-    assert!(validate_manifest(&managed).is_err());
-    managed.capabilities.push(Capability::RuntimeProvider);
     validate_manifest(&managed).unwrap();
+    managed.delivery = Delivery::User;
+    validate_manifest(&managed).unwrap();
+    managed.delivery = Delivery::ResourcePack;
+    assert!(validate_manifest(&managed).is_err());
+    managed.delivery = Delivery::Bundled;
+    let mut old = serde_json::to_value(&managed).unwrap();
+    old["delivery"] = serde_json::json!("external_provider");
+    old["capabilities"] = serde_json::json!(["runtime_provider", "image_filter"]);
+    let old: PackageManifest = serde_json::from_value(old).unwrap();
+    assert_eq!(old.delivery, Delivery::User);
+    assert_eq!(old.capabilities, [Capability::ImageFilter]);
+    let mut unknown = serde_json::to_value(&old).unwrap();
+    unknown["capabilities"] = serde_json::json!(["unknown_capability"]);
+    assert!(serde_json::from_value::<PackageManifest>(unknown).is_err());
+    validate_manifest(&old).unwrap();
     let mut legacy = serde_json::to_value(&managed).unwrap();
     legacy.as_object_mut().unwrap().remove("has_manager");
     assert!(

@@ -1,4 +1,4 @@
-//! One isolation group per provider. Keep the leader unreaped until after
+//! One isolation group per plugin. Keep the leader unreaped until after
 //! termination, so a recycled PID can never identify an unrelated process.
 use std::process::{Child, Command};
 

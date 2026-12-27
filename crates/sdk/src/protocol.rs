@@ -124,7 +124,7 @@ pub struct HandshakeResponse {
     pub protocol_version: String,
     pub package_id: String,
     pub version: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "crate::manifest::read_capabilities")]
     pub capabilities: Vec<Capability>,
     #[serde(default = "default_concurrency")]
     pub max_concurrency: u32,
