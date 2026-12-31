@@ -8,7 +8,13 @@ pub(super) fn prepare(cmd: &mut Command) {
         use std::os::unix::process::CommandExt;
         cmd.process_group(0);
     }
-    #[cfg(not(unix))]
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        // Protocol traffic uses pipes, never a separate console window.
+        cmd.creation_flags(0x08000000);
+    }
+    #[cfg(not(any(unix, windows)))]
     let _ = cmd;
 }
 
